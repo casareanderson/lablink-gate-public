@@ -1,0 +1,25 @@
+[project]
+name = "lablink-gate"
+version = "0.1.0"
+description = "Passkey-approved, short-lived SSH certificates for the LabLink handheld"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+  "flask>=3.1,<4",
+  "waitress>=3,<4",
+  "webauthn>=3,<4",
+  "mnemonic>=0.21",
+  "PyJWT[crypto]>=2.9,<3",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+gate = "gate.cli:main"
+
+[tool.setuptools]
+packages = ["gate"]
+
+[tool.setuptools.package-data]
+gate = ["templates/*.html", "static/*"]

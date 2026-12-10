@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+*.db
+*_ca
+*_ca.pub
+*.krl
+secrets/
+.env

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block body %}
+<p>Passkey-approved access for LabLink devices.</p>
+{% if not has_passkey %}<p class="warn">No passkey registered yet. Use <a href="/setup">setup</a> with the token from the gate console.</p>{% endif %}
+<ul>
+<li><a href="/setup">Register a passkey</a> (needs a one-time token)</li>
+<li><a href="/prf-test">Test passkey PRF support</a></li>
+</ul>
+{% endblock %}

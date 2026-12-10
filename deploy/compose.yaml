@@ -1,0 +1,55 @@
+# LabLink Gate: the gate service plus Caddy for TLS. LAN only.
+# Copy gate.env.example -> gate.env and caddy.env.example -> caddy.env (mode 0600),
+# put the Discord webhook URL in secrets/discord_webhook (mode 0600) and, for SSO
+# approvals, the OIDC client secret in secrets/oidc_client_secret, then:
+#   docker compose -p lablink-gate up -d --build
+name: lablink-gate
+services:
+  gate:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: lablink-gate:local
+    env_file: gate.env
+    environment:
+      GATE_DISCORD_WEBHOOK_FILE: /run/secrets/discord_webhook
+      GATE_TRUSTED_PROXIES: 172.30.77.2
+      GATE_REQUIRE_REMOTE_USER: "1"
+    volumes:
+      - ${GATE_DATA_DIR:-./data}:/data
+      # discord_webhook, and for SSO approvals oidc_client_secret (mode 0400, uid 10001)
+      - ./secrets:/run/secrets:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: { gate: { ipv4_address: 172.30.77.3 } }
+  caddy:
+    build: { context: ., dockerfile: caddy.Dockerfile }
+    image: lablink-gate-caddy:local
+    env_file: caddy.env
+    environment:
+      # Authelia's forward-auth address (host:port) and the client networks allowed in.
+      AUTHELIA_ADDR: ${AUTHELIA_ADDR:?set AUTHELIA_ADDR}
+      GATE_ALLOWED_CLIENTS: ${GATE_ALLOWED_CLIENTS:?set GATE_ALLOWED_CLIENTS}
+    ports:
+      # Bind to the LAN address only. Never add this port to a router forward,
+      # a tunnel or the public reverse proxy.
+      - "${GATE_LAN_IP:?set GATE_LAN_IP}:8443:8443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    cap_drop: [ALL]
+    # the caddy binary carries the cap_net_bind_service file capability; without it
+    # in the bounding set the kernel refuses to exec it ("operation not permitted")
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    depends_on: [gate]
+    networks: { gate: { ipv4_address: 172.30.77.2 } }
+networks:
+  gate:
+    ipam: { config: [{ subnet: 172.30.77.0/29 }] }
+volumes:
+  caddy_data:
+  caddy_config:

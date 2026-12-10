@@ -1,0 +1,13 @@
+[Unit]
+Description=Pull the LabLink Gate revocation list
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=GATE_URL=https://gate.example.net:8443
+ExecStart=/usr/local/sbin/lablink-krl-pull.sh
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/ssh
+PrivateTmp=yes

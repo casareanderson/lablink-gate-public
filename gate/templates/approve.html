@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Approve {{ r.device_name }} · LabLink Gate{% endblock %}
+{% block page %}approve{% endblock %}
+{% block data %}data-request="{{ r.id }}" data-words="{{ r.words }}" data-sso="{{ 1 if sso else 0 }}"{% endblock %}
+{% block body %}
+<h1>{{ r.device_name }} wants access</h1>
+<p class="label">Check these words match the device screen</p>
+<p class="words">{{ r.words }}</p>
+<dl>
+<dt>Device ID</dt><dd>{{ r.device_id }}</dd>
+<dt>Access</dt><dd>{{ r.profiles | join(" + ") }}</dd>
+<dt>From</dt><dd>{{ r.source_ip }}</dd>
+<dt>Request expires</dt><dd>{{ r.expires }}</dd>
+<dt>State</dt><dd id="state">{{ r.state }}</dd>
+</dl>
+{% if r.state == "pending" and has_passkey %}
+<fieldset><legend>Certificate valid for</legend>
+{% for h in hours %}<label class="inline"><input type="radio" name="hours" value="{{ h }}" {% if h == 24 %}checked{% endif %}> {{ h }} h</label>{% endfor %}
+</fieldset>
+<button id="approve">Words match: approve with passkey</button>
+{% if sso %}<p class="label">You'll sign in again with your passkey (fingerprint or screen lock). A one-time code can't approve.</p>{% endif %}
+<button id="deny" class="secondary">Deny</button>
+{% elif not has_passkey %}
+<p class="warn">No passkey is registered on this gate.</p>
+{% endif %}
+{% endblock %}

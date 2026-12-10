@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Register a passkey · LabLink Gate{% endblock %}
+{% block page %}setup{% endblock %}
+{% block body %}
+<h1>Register a passkey</h1>
+<label>Setup token <input id="token" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>Name for this passkey <input id="name" value="Android" maxlength="32"></label>
+<button id="go">Create passkey</button>
+<p class="hint">Register a second passkey (another device or a hardware key) as a backup, with a new token.</p>
+{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}PRF test · LabLink Gate{% endblock %}
+{% block page %}prf{% endblock %}
+{% block data %}data-salt="{{ salt }}"{% endblock %}
+{% block body %}
+<h1>Passkey PRF test</h1>
+<p>Checks whether this passkey can produce a vault secret (WebAuthn PRF). Only "yes/no" and the length are sent to the gate, never the secret itself.</p>
+<button id="go">Run the test</button>
+{% endblock %}

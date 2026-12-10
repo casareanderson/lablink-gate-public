@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}LabLink Gate{% endblock %}
+{% block page %}result{% endblock %}
+{% block body %}
+{% if r %}<h1>{{ r.device_name }}</h1>
+<p class="label">Fingerprint words</p>
+<p class="words">{{ r.words }}</p>{% endif %}
+<p class="{{ 'good' if ok else 'bad' }}">{{ message }}</p>
+{% endblock %}

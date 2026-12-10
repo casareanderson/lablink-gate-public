@@ -1,0 +1,43 @@
+{
+	admin off
+}
+
+{$GATE_HOST}:8443 {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+		resolvers 1.1.1.1 1.0.0.1
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# Only Authelia may set these: drop whatever the client sent.
+	request_header -Remote-User
+	request_header -Remote-Groups
+	request_header -Remote-Name
+	request_header -Remote-Email
+
+	# Home LAN and your VPN ranges only (the port is also bound to the LAN address).
+	@outside not remote_ip {$GATE_ALLOWED_CLIENTS}
+	handle @outside {
+		respond 403
+	}
+
+	# Machines: the device API, the servers' KRL and CA pulls, health checks.
+	# They cannot do an SSO login; the gate protects them itself (one-time
+	# secrets, public data). Keep in step with MACHINE_PREFIXES in gate/app.py.
+	@machine path /v1/requests /v1/requests/* /v1/krl /v1/ca/* /healthz
+	handle @machine {
+		reverse_proxy gate:8080
+	}
+
+	# People: every page and action signs in through Authelia first,
+	# then still needs the passkey for each approval.
+	handle {
+		forward_auth {$AUTHELIA_ADDR} {
+			uri /api/authz/forward-auth
+			copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+		}
+		reverse_proxy gate:8080
+	}
+}

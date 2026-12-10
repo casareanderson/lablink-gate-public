@@ -1,0 +1,10 @@
+[Unit]
+Description=Pull the LabLink Gate revocation list every 5 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+RandomizedDelaySec=20s
+
+[Install]
+WantedBy=timers.target

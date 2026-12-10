@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}LabLink Gate{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='gate.css') }}">
+</head>
+<body data-page="{% block page %}index{% endblock %}" {% block data %}{% endblock %}>
+<main>
+<header><span class="mark">LabLink</span> Gate</header>
+{% block body %}{% endblock %}
+<p id="status" role="status" aria-live="polite"></p>
+</main>
+<script src="{{ url_for('static', filename='gate.js') }}"></script>
+</body>
+</html>
