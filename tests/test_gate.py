@@ -43,6 +43,32 @@ def test_request_approve_and_deliver(ready, tmp_path):
     assert events[-3:] == ["request", "issued", "delivered"]
 
 
+def test_poll_during_signing_stays_pending(ready, monkeypatch):
+    """The approval is stored before signing; a poll in that gap must not hand over a partial set."""
+    req = new_request(ready)
+    rid, secret = req["request_id"], req["secret"]
+    seen = []
+    real_sign = ready.ca.sign
+
+    def slow_sign(profile, *args, **kwargs):
+        got = ready.app.test_client().get(f"/v1/requests/{rid}",
+                                          headers={"Authorization": f"Bearer {secret}"}).get_json()
+        seen.append(got)
+        return real_sign(profile, *args, **kwargs)
+
+    monkeypatch.setattr(ready.ca, "sign", slow_sign)
+    assert ready.decide(rid).get_json()["state"] == "approved"
+    assert len(seen) == 2  # one poll before each profile is signed (0 then 1 cert stored)
+    for got in seen:
+        assert got["state"] == "pending" and "certificates" not in got
+    assert ready.store.request(rid)["delivered"] is None
+    got = ready.poll(rid, secret).get_json()
+    assert got["state"] == "approved" and set(got["certificates"]) == {"terminal", "wake"}
+    assert all(got["certificates"].values())
+    events = [json.loads(line)["event"] for line in ready.config.audit_path.read_text().splitlines()]
+    assert events[-2:] == ["issued", "delivered"]
+
+
 # -- principals and option limits --------------------------------------------
 def test_terminal_certificate_limits(ready, tmp_path):
     req = new_request(ready, profiles=["terminal"])
