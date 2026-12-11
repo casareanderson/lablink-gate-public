@@ -195,6 +195,12 @@ def create_app(config: Config, store: Store | None = None, audit: Audit | None =
                 result["state"] = "expired"
             else:
                 certs = {c["profile"]: c["cert"] for c in store.certs_for_request(request_id)}
+                if set(certs) != set(json.loads(row["profiles"])):
+                    # The approval is recorded before the certificates are signed (signing takes
+                    # up to a few seconds per profile here). Until every requested certificate
+                    # is stored, keep the device polling instead of handing it a partial set.
+                    result["state"] = "pending"
+                    return jsonify(result)
                 result["certificates"] = certs
                 result["hours"] = row["hours"]
                 if row["delivered"] is None:
