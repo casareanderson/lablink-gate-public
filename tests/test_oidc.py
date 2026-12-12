@@ -113,6 +113,7 @@ def test_deny_through_sso(sso):
     rid, secret = new_request(sso)
     _, cb = approve_via_sso(sso, rid, decision="deny")
     assert cb.status_code == 200
+    assert b"Denied" in cb.data and b"refused" in cb.data
     assert sso.poll(rid, secret).get_json()["state"] == "denied"
 
 

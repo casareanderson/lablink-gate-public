@@ -19,7 +19,9 @@
 </fieldset>
 <button id="approve">Words match: approve with passkey</button>
 {% if sso %}<p class="label">You'll sign in again with your passkey (fingerprint or screen lock). A one-time code can't approve.</p>{% endif %}
-<button id="deny" class="secondary">Deny</button>
+<hr class="divider">
+<p class="label">If the words do not match, or you do not want to grant access:</p>
+<button id="deny" class="deny">Deny this request</button>
 {% elif not has_passkey %}
 <p class="warn">No passkey is registered on this gate.</p>
 {% endif %}
