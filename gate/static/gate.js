@@ -64,7 +64,9 @@ async function approvePage() {
   const hoursPicked = () => (document.querySelector("input[name=hours]:checked") || {}).value || "24";
   async function decideSSO(decision) {
     try {
-      $("approve").disabled = $("deny").disabled = true; status("Opening the sign-in…");
+      $("approve").disabled = $("deny").disabled = true;
+      status(decision === "deny" ? "Opening the sign-in to DENY this request…" : "Opening the sign-in…",
+             decision === "deny" ? "bad" : "");
       const res = await post(`/v1/approve/${id}/sso`, { decision, hours: hoursPicked(), words });
       window.location.assign(res.redirect);
     } catch (e) { status("Failed: " + e.message, "bad"); $("approve").disabled = $("deny").disabled = false; }
@@ -72,14 +74,17 @@ async function approvePage() {
   async function decide(decision) {
     if (document.body.dataset.sso === "1") return decideSSO(decision);
     try {
-      $("approve").disabled = $("deny").disabled = true; status("Waiting for passkey…");
+      $("approve").disabled = $("deny").disabled = true;
+      status(decision === "deny" ? "Tap your passkey to DENY this request…" : "Waiting for passkey…",
+             decision === "deny" ? "bad" : "");
       const options = requestOptions(await post(`/v1/approve/${id}/options`));
       const cred = await navigator.credentials.get({ publicKey: options });
       const hours = (document.querySelector("input[name=hours]:checked") || {}).value || "24";
       const res = await post(`/v1/approve/${id}`, { decision, hours, words, credential: credentialJSON(cred) });
       $("state").textContent = res.state;
-      status(res.state === "approved" ? `Approved for ${res.hours} h. The device picks it up now.` : "Denied.",
-             res.state === "approved" ? "good" : "");
+      status(res.state === "approved" ? `Approved for ${res.hours} h. The device picks it up now.`
+             : "Denied — this request was refused and no access was granted.",
+             res.state === "approved" ? "good" : "bad");
     } catch (e) { status("Failed: " + e.message, "bad"); $("approve").disabled = $("deny").disabled = false; }
   }
   if ($("approve")) { $("approve").onclick = () => decide("approve"); $("deny").onclick = () => decide("deny"); }
