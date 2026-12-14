@@ -346,7 +346,8 @@ def create_app(config: Config, store: Store | None = None, audit: Audit | None =
         except GateError as err:
             return render_template("result.html", ok=False, message=err.message), err.status
         message = (f"Approved for {result['hours']} h. The device picks it up now."
-                   if result["state"] == "approved" else "Denied.")
+                   if result["state"] == "approved"
+                   else "Denied — this request was refused and no access was granted.")
         return render_template("result.html", ok=True, message=message, r=request_view(row))
 
     # -- passkey registration ----------------------------------------------

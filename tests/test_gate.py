@@ -211,6 +211,15 @@ def test_deny(ready):
     assert ready.decide(req["request_id"]).status_code == 409
 
 
+def test_approve_page_separates_deny_from_approve(ready):
+    req = new_request(ready)
+    page = ready.client.get(f"/approve/{req['request_id']}").data.decode()
+    assert "Words match: approve with passkey" in page
+    assert "Deny this request" in page
+    assert page.index("approve with passkey") < page.index("do not want to grant access")
+    assert page.index("do not want to grant access") < page.index('class="deny"')
+
+
 def test_poll_needs_the_one_time_secret(ready):
     req = new_request(ready)
     ready.decide(req["request_id"])
