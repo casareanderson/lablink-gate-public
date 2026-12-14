@@ -1,4 +1,4 @@
-"""Audit trail: a JSON-lines file on the gate plus a short Discord message per event."""
+"""Audit trail: a JSON-lines file on the gate plus a short Discord message and stdout line per event."""
 from __future__ import annotations
 
 import json
@@ -28,6 +28,7 @@ class Audit:
         with self._lock:
             with self.path.open("a") as stream:
                 stream.write(line + "\n")
+        print(message if message else kind, flush=True)
         if message:
             self.sent.append(message)
             if self.webhook_url:
