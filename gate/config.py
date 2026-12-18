@@ -26,9 +26,10 @@ class Config:
     trusted_proxies: list[str] = field(default_factory=list)
     request_ttl: int = 300            # unapproved requests expire after 5 minutes
     delivery_window: int = 600        # the device may fetch its certificates for 10 minutes
-    device_rate_limit: int = 10       # requests per device per hour
+    device_rate_limit: int = 10       # requests per device and source IP per hour
     source_rate_limit: int = 30       # requests per source IP per hour
-    max_pending: int = 20             # pending requests across all devices
+    max_pending: int = 100            # pending requests across all devices
+    max_pending_source: int = 10      # pending requests from one source IP (a device may ask 10 times an hour)
     setup_token_ttl: int = 1800
     require_remote_user: bool = False  # browser routes need the SSO proxy's Remote-User header
     # Plan 2 approvals: fresh SSO login (OIDC) with a passkey, per approval

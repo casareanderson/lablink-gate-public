@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -11,6 +12,7 @@ from cryptography.hazmat.primitives.serialization import load_ssh_public_key
 
 from .config import ALLOWED_HOURS, PROFILES, Config
 
+KEY_ID = re.compile(r"[A-Za-z0-9_:.-]+")
 PRINCIPALS = {"terminal": "lablink-terminal", "wake": "lablink-wake"}
 
 
@@ -85,16 +87,20 @@ class CA:
 
     def build_krl(self, revoked_certs) -> None:
         """Rewrite the KRL from scratch: every certificate of every revoked device."""
-        by_profile: dict[str, list[str]] = {p: [] for p in PROFILES}
+        by_profile: dict[str, set[str]] = {p: set() for p in PROFILES}
         for row in revoked_certs:
-            by_profile[row["profile"]].append(row["key_id"])
+            # The serial always works. The key ID is added only when it is plain text,
+            # so one odd row can never stop the whole list from being built.
+            by_profile[row["profile"]].add(f"serial: {int(row['serial'])}\n")
+            if KEY_ID.fullmatch(row["key_id"]):
+                by_profile[row["profile"]].add(f"id: {row['key_id']}\n")
         target = self.config.krl_path
         with tempfile.TemporaryDirectory(prefix="gate-krl-", dir=str(target.parent)) as tmp:
             out = Path(tmp) / "new.krl"
             first = True
             for profile in PROFILES:
                 spec = Path(tmp) / f"{profile}.spec"
-                spec.write_text("".join(f"id: {kid}\n" for kid in sorted(set(by_profile[profile]))))
+                spec.write_text("".join(sorted(by_profile[profile])))
                 _run(["ssh-keygen", "-q", "-k", *([] if first else ["-u"]), "-f", str(out),
                       "-s", str(self.key_path(profile)) + ".pub", str(spec)])
                 first = False

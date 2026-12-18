@@ -207,3 +207,16 @@ def test_session_header_alone_cannot_approve(sso):
 
 def test_callback_needs_the_sso_proxy(sso):
     assert sso.client.get("/oidc/callback").status_code == 401
+
+
+def test_callback_needs_the_browser_that_started(sso):
+    from gate.app import OIDC_COOKIE
+    request_id = sso.request(sso.pub).get_json()["request_id"]
+    url = start(sso, request_id).get_json()["redirect"]
+    state = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["state"][0]
+    other = sso.app.test_client()
+    query = {"state": state, "code": "x"}
+    assert other.get("/oidc/callback", query_string=query, headers=SSO).status_code == 400
+    # and the refused visit did not use up the owner's sign-in
+    assert sso.client.get_cookie(OIDC_COOKIE).value == state
+    assert sso.store.take_oidc_login(state, 300) is not None

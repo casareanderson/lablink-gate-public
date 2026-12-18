@@ -9,6 +9,10 @@ import urllib.request
 from pathlib import Path
 
 
+MAX_BYTES = 10 * 1024 * 1024   # then audit.jsonl becomes audit.jsonl.1
+KEEP = 5                       # old files kept
+
+
 class Audit:
     def __init__(self, path: Path, webhook_file: Path | None = None, clock=time.time):
         self.path = Path(path)
@@ -25,9 +29,7 @@ class Audit:
     def event(self, kind: str, message: str | None = None, **fields) -> None:
         record = {"ts": round(self.clock(), 3), "event": kind, **fields}
         line = json.dumps(record, sort_keys=True)
-        with self._lock:
-            with self.path.open("a") as stream:
-                stream.write(line + "\n")
+        self._append(line)
         if message:
             self.sent.append(message)
             if self.webhook_url:
@@ -37,10 +39,19 @@ class Audit:
                     self._write_only("discord_dropped", message=message)
 
     def _write_only(self, kind: str, **fields) -> None:
+        self._append(json.dumps({"ts": round(self.clock(), 3), "event": kind, **fields},
+                                sort_keys=True))
+
+    def _append(self, line: str) -> None:
         with self._lock:
+            if self.path.exists() and self.path.stat().st_size >= MAX_BYTES:
+                for n in range(KEEP - 1, 0, -1):
+                    old = self.path.with_name(f"{self.path.name}.{n}")
+                    if old.exists():
+                        old.replace(self.path.with_name(f"{self.path.name}.{n + 1}"))
+                self.path.replace(self.path.with_name(f"{self.path.name}.1"))
             with self.path.open("a") as stream:
-                stream.write(json.dumps({"ts": round(self.clock(), 3), "event": kind, **fields},
-                                        sort_keys=True) + "\n")
+                stream.write(line + "\n")
 
     def _sender(self) -> None:
         while True:

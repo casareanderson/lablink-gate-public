@@ -23,8 +23,8 @@ from .config import ALLOWED_HOURS, PROFILES, Config
 from .store import Store, hash_secret
 from .words import fingerprint_words, normalise_words
 
-DEVICE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-NAME = re.compile(r"^[\w .'-]{1,32}$")
+DEVICE_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
+NAME = re.compile(r"[\w .'-]{1,32}")
 PRF_TEST_SALT = b"lablink-vault-v1:prf-test"
 USER_ID = b"lablink-owner"
 # Routes machines use (the device, the servers' KRL pull, health checks). They stay
@@ -32,6 +32,7 @@ USER_ID = b"lablink-owner"
 # when GATE_REQUIRE_REMOTE_USER is set. deploy/Caddyfile must list the same paths.
 MACHINE_PREFIXES = ("/v1/requests", "/v1/krl", "/v1/ca/", "/healthz")
 OIDC_LOGIN_WINDOW = 600  # seconds from "approve" to returning from the SSO login
+OIDC_COOKIE = "__Host-gate_oidc"
 
 
 class GateError(Exception):
@@ -147,9 +148,9 @@ def create_app(config: Config, store: Store | None = None, audit: Audit | None =
         device_id = str(data.get("device_id", ""))
         device_name = str(data.get("device_name", device_id))
         profiles = data.get("profiles", [])
-        if not DEVICE_ID.match(device_id):
+        if not DEVICE_ID.fullmatch(device_id):
             raise GateError(400, "device_id: 1-32 letters, digits, - or _")
-        if not NAME.match(device_name):
+        if not NAME.fullmatch(device_name):
             raise GateError(400, "device_name: 1-32 plain characters")
         if (not isinstance(profiles, list) or not profiles
                 or any(p not in PROFILES for p in profiles) or len(set(profiles)) != len(profiles)):
@@ -164,10 +165,12 @@ def create_app(config: Config, store: Store | None = None, audit: Audit | None =
         if store.is_revoked(device_id):
             audit.event("request_refused", device_id=device_id, source_ip=source, reason="revoked")
             raise GateError(403, "device is revoked")
-        if store.count_recent("device_id", device_id) >= config.device_rate_limit:
+        if store.count_device_source(device_id, source) >= config.device_rate_limit:
             raise GateError(429, "too many requests for this device; try again later")
         if store.count_recent("source_ip", source) >= config.source_rate_limit:
             raise GateError(429, "too many requests from this address; try again later")
+        if store.count_pending_source(source) >= config.max_pending_source:
+            raise GateError(429, "too many pending requests from this address")
         if store.count_pending() >= config.max_pending:
             raise GateError(429, "too many pending requests")
         words = fingerprint_words(public_key)
@@ -273,7 +276,7 @@ def create_app(config: Config, store: Store | None = None, audit: Audit | None =
         """Record the decision once and, for approvals, sign the certificates."""
         request_id = row["id"]
         state = "approved" if decision == "approve" else "denied"
-        if not store.decide(request_id, state, approver, hours):
+        if not store.decide(request_id, state, approver, hours, row["public_key"], row["words"]):
             raise GateError(409, "request is no longer pending")
         profiles = json.loads(row["profiles"])
         if state == "denied":
@@ -314,13 +317,20 @@ def create_app(config: Config, store: Store | None = None, audit: Audit | None =
             url = oidc.authorize_url(state, nonce, verifier)
         except Exception as exc:  # noqa: BLE001
             raise GateError(503, "the SSO provider is not reachable") from exc
-        return jsonify(redirect=url)
+        reply = jsonify(redirect=url)
+        # The sign-in must finish in the browser that started it.
+        reply.set_cookie(OIDC_COOKIE, state, max_age=OIDC_LOGIN_WINDOW, secure=True,
+                         httponly=True, samesite="Lax", path="/")
+        return reply
 
     @app.get("/oidc/callback")
     def oidc_callback():
         if oidc is None:
             abort(404)
-        login = store.take_oidc_login(request.args.get("state", ""), OIDC_LOGIN_WINDOW)
+        state = request.args.get("state", "")
+        same_browser = hmac.compare_digest(request.cookies.get(OIDC_COOKIE, "").encode(),
+                                           state.encode())
+        login = store.take_oidc_login(state, OIDC_LOGIN_WINDOW) if state and same_browser else None
         if login is None:
             return render_template("result.html", ok=False,
                                    message="This sign-in link is unknown, used or too old. "
@@ -377,7 +387,7 @@ def create_app(config: Config, store: Store | None = None, audit: Audit | None =
         data = body()
         token = str(data.get("token", ""))
         name = str(data.get("name", "")).strip()
-        if not NAME.match(name):
+        if not NAME.fullmatch(name):
             raise GateError(400, "name: 1-32 plain characters, e.g. Android")
         row = store.setup_token_row(token)
         if row is None or row["challenge"] is None:

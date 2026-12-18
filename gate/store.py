@@ -104,7 +104,11 @@ class Store:
         class _Tx:
             def __enter__(self_inner):
                 store._lock.acquire()
-                store.db.execute("BEGIN IMMEDIATE")
+                try:
+                    store.db.execute("BEGIN IMMEDIATE")
+                except BaseException:
+                    store._lock.release()   # __exit__ does not run when __enter__ fails
+                    raise
                 return store.db
 
             def __exit__(self_inner, exc_type, *_):
@@ -115,6 +119,16 @@ class Store:
                 return False
 
         return _Tx()
+
+    # All threads share one connection, so a read must hold the lock until its rows are
+    # fetched. Otherwise another thread's query can replace the result halfway through.
+    def _one(self, sql: str, args=()):
+        with self._lock:
+            return self.db.execute(sql, args).fetchone()
+
+    def _all(self, sql: str, args=()):
+        with self._lock:
+            return self.db.execute(sql, args).fetchall()
 
     def now(self) -> float:
         return self.clock()
@@ -128,8 +142,8 @@ class Store:
         return token
 
     def setup_token_row(self, token: str):
-        row = self.db.execute("SELECT * FROM setup_tokens WHERE token_hash = ?",
-                              (hash_secret(token),)).fetchone()
+        row = self._one("SELECT * FROM setup_tokens WHERE token_hash = ?",
+                        (hash_secret(token),))
         if row is None or row["used"] or row["expires"] < self.now():
             return None
         return row
@@ -155,10 +169,10 @@ class Store:
                         None if prf_enabled is None else int(prf_enabled), self.now()))
 
     def credentials(self):
-        return self.db.execute("SELECT * FROM credentials ORDER BY created").fetchall()
+        return self._all("SELECT * FROM credentials ORDER BY created")
 
     def credential(self, cred_id: str):
-        return self.db.execute("SELECT * FROM credentials WHERE id = ?", (cred_id,)).fetchone()
+        return self._one("SELECT * FROM credentials WHERE id = ?", (cred_id,))
 
     def update_sign_count(self, cred_id: str, count: int) -> None:
         with self.tx() as db:
@@ -203,12 +217,20 @@ class Store:
     # -- requests ----------------------------------------------------------
     def count_recent(self, column: str, value: str, window: int = 3600) -> int:
         assert column in ("device_id", "source_ip")
-        return self.db.execute(f"SELECT COUNT(*) FROM requests WHERE {column} = ? AND created > ?",
-                               (value, self.now() - window)).fetchone()[0]
+        return self._one(f"SELECT COUNT(*) FROM requests WHERE {column} = ? AND created > ?",
+                               (value, self.now() - window))[0]
+
+    def count_device_source(self, device_id: str, source_ip: str, window: int = 3600) -> int:
+        return self._one("SELECT COUNT(*) FROM requests WHERE device_id = ? AND source_ip = ? "
+                         "AND created > ?", (device_id, source_ip, self.now() - window))[0]
+
+    def count_pending_source(self, source_ip: str) -> int:
+        return self._one("SELECT COUNT(*) FROM requests WHERE state = 'pending' AND source_ip = ? "
+                         "AND expires > ?", (source_ip, self.now()))[0]
 
     def count_pending(self) -> int:
-        return self.db.execute("SELECT COUNT(*) FROM requests WHERE state = 'pending' "
-                               "AND expires > ?", (self.now(),)).fetchone()[0]
+        return self._one("SELECT COUNT(*) FROM requests WHERE state = 'pending' "
+                               "AND expires > ?", (self.now(),))[0]
 
     def create_request(self, device_id, device_name, public_key, words, profiles,
                        source_ip, ttl) -> tuple[str, str]:
@@ -224,7 +246,7 @@ class Store:
         return request_id, secret
 
     def request(self, request_id: str):
-        return self.db.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
+        return self._one("SELECT * FROM requests WHERE id = ?", (request_id,))
 
     def set_request_challenge(self, request_id: str, challenge: bytes) -> bool:
         with self.tx() as db:
@@ -241,13 +263,18 @@ class Store:
             db.execute("UPDATE requests SET challenge = NULL WHERE id = ?", (request_id,))
             return row["challenge"]
 
-    def decide(self, request_id: str, state: str, decided_by: str, hours: int | None) -> bool:
-        """Move a pending, unexpired request to approved/denied. True only for the first caller."""
+    def decide(self, request_id: str, state: str, decided_by: str, hours: int | None,
+               public_key: str, words: str) -> bool:
+        """Move a pending, unexpired request to approved/denied. True only for the first caller.
+
+        public_key and words are what the approver was shown; they must still match the row."""
         assert state in ("approved", "denied")
         with self.tx() as db:
             cur = db.execute("UPDATE requests SET state = ?, decided_by = ?, decided = ?, hours = ? "
-                             "WHERE id = ? AND state = 'pending' AND expires > ?",
-                             (state, decided_by, self.now(), hours, request_id, self.now()))
+                             "WHERE id = ? AND state = 'pending' AND expires > ? "
+                             "AND public_key = ? AND words = ?",
+                             (state, decided_by, self.now(), hours, request_id, self.now(),
+                              public_key, words))
             return cur.rowcount == 1
 
     def mark_delivered(self, request_id: str) -> None:
@@ -256,8 +283,8 @@ class Store:
                        (self.now(), request_id))
 
     def recent_requests(self, limit: int = 20):
-        return self.db.execute("SELECT * FROM requests ORDER BY created DESC LIMIT ?",
-                               (limit,)).fetchall()
+        return self._all("SELECT * FROM requests ORDER BY created DESC LIMIT ?",
+                               (limit,))
 
     # -- certificates ------------------------------------------------------
     def next_serial(self, request_id, device_id, profile, valid_before) -> tuple[int, str]:
@@ -275,12 +302,12 @@ class Store:
             db.execute("UPDATE certs SET cert = ? WHERE serial = ?", (cert, serial))
 
     def certs_for_request(self, request_id: str):
-        return self.db.execute("SELECT * FROM certs WHERE request_id = ? AND cert IS NOT NULL "
-                               "ORDER BY serial", (request_id,)).fetchall()
+        return self._all("SELECT * FROM certs WHERE request_id = ? AND cert IS NOT NULL "
+                               "ORDER BY serial", (request_id,))
 
     def certs_for_device(self, device_id: str):
-        return self.db.execute("SELECT * FROM certs WHERE device_id = ? ORDER BY serial",
-                               (device_id,)).fetchall()
+        return self._all("SELECT * FROM certs WHERE device_id = ? ORDER BY serial",
+                               (device_id,))
 
     # -- revocation --------------------------------------------------------
     def revoke(self, device_id: str, reason: str) -> None:
@@ -291,12 +318,12 @@ class Store:
                        "AND state IN ('pending', 'approved')", (device_id,))
 
     def is_revoked(self, device_id: str) -> bool:
-        return self.db.execute("SELECT 1 FROM revoked WHERE device_id = ?",
-                               (device_id,)).fetchone() is not None
+        return self._one("SELECT 1 FROM revoked WHERE device_id = ?",
+                               (device_id,)) is not None
 
     def revoked_certs(self):
-        return self.db.execute("SELECT certs.* FROM certs JOIN revoked USING (device_id) "
-                               "ORDER BY serial").fetchall()
+        return self._all("SELECT certs.* FROM certs JOIN revoked USING (device_id) "
+                               "ORDER BY serial")
 
     def revoked_devices(self):
-        return self.db.execute("SELECT * FROM revoked ORDER BY revoked").fetchall()
+        return self._all("SELECT * FROM revoked ORDER BY revoked")

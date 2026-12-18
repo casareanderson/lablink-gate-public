@@ -1,6 +1,7 @@
 # LabLink Gate service image. Build from the repo root:
 #   docker build -f deploy/Dockerfile -t lablink-gate .
-FROM python:3.13-slim
+# Pinned; refresh the digest on purpose, after a test build.
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client \
  && rm -rf /var/lib/apt/lists/* \

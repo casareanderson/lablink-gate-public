@@ -364,14 +364,16 @@ def test_ten_requests_per_device_per_hour(ready):
         assert ready.request(ready.pub).status_code == 201
         ready.clock.advance(1)
     assert ready.request(ready.pub).status_code == 429
-    assert ready.request(ready.pub, device_id="second").status_code == 201
+    assert ready.request(ready.pub, device_id="second", ip="192.0.2.78").status_code == 201
+    # someone else using this device's name can't lock the real one out, and vice versa
+    assert ready.request(ready.pub, ip="192.0.2.77").status_code == 201
     ready.clock.advance(3600)
     assert ready.request(ready.pub).status_code == 201
 
 
 def test_rate_limit_per_source_address(ready):
     ready.config.device_rate_limit = 100
-    ready.config.max_pending = 100
+    ready.config.max_pending = ready.config.max_pending_source = 100
     for i in range(30):
         assert ready.request(ready.pub, device_id=f"d{i}").status_code == 201
     assert ready.request(ready.pub, device_id="fresh").status_code == 429
@@ -412,3 +414,85 @@ def test_security_headers(ready):
     resp = ready.client.get("/")
     assert "script-src 'self'" in resp.headers["Content-Security-Policy"]
     assert resp.headers["Cache-Control"] == "no-store"
+
+
+# -- security review, 2026-12-18 ------------------------------------------------
+def test_pending_cap_per_source(ready):
+    for i in range(10):
+        assert ready.request(ready.pub, device_id=f"d{i}").status_code == 201
+    assert ready.request(ready.pub, device_id="d9").status_code == 429
+    assert ready.request(ready.pub, device_id="d9", ip="192.0.2.9").status_code == 201
+
+
+@pytest.mark.parametrize("field", ["device_id", "device_name"])
+def test_trailing_newline_is_refused(ready, field):
+    data = {"device_id": "cardputer1", "device_name": "LabLink", "public_key": ready.pub,
+            "profiles": ["terminal"], field: "cardputer1\n"}
+    assert ready.client.post("/v1/requests", json=data).status_code == 400
+
+
+def test_an_odd_old_device_id_is_revoked_and_does_not_break_the_krl(ready, tmp_path):
+    """A row saved before the newline fix must still revoke, along with everything after it."""
+    certs = []
+    for device_id in ("cardputer1\n", "normal"):
+        serial, key_id = ready.store.next_serial("r", device_id, "terminal", ready.clock() + 3600)
+        certs.append(ready.ca.sign("terminal", ready.pub, key_id, serial, 1))
+        ready.store.revoke(device_id, "lost")
+    ready.ca.build_krl(ready.store.revoked_certs())
+    assert all(ready.ca.check_revoked(cert) for cert in certs)
+
+
+def test_decide_refuses_a_swapped_key_or_words(ready):
+    req = new_request(ready)
+    row = ready.store.request(req["request_id"])
+    rid = req["request_id"]
+    assert not ready.store.decide(rid, "approved", "x", 1, "ssh-ed25519 other", row["words"])
+    assert not ready.store.decide(rid, "approved", "x", 1, row["public_key"], "other words")
+    assert ready.store.decide(rid, "approved", "x", 1, row["public_key"], row["words"])
+
+
+def test_concurrent_reads_never_mix_rows(ready):
+    import threading
+    ids = [ready.store.create_request(f"d{i}", f"n{i}", f"key{i}", f"words{i}", ["terminal"],
+                                      f"192.0.2.{i}", 300)[0] for i in range(4)]
+    bad = []
+
+    def reader(i):
+        for _ in range(3000):
+            try:
+                row = ready.store.request(ids[i])
+                if (row["id"], row["public_key"], row["words"]) != (ids[i], f"key{i}", f"words{i}"):
+                    bad.append(i)
+            except Exception as exc:  # noqa: BLE001
+                bad.append(repr(exc))
+
+    threads = [threading.Thread(target=reader, args=(i,)) for i in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert not bad, (len(bad), bad[:3])
+
+
+def test_failed_begin_releases_the_lock(ready):
+    import sqlite3
+    import threading
+    other = sqlite3.connect(str(ready.config.db_path), isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    ready.store.db.execute("PRAGMA busy_timeout=50")
+    with pytest.raises(sqlite3.OperationalError):
+        ready.store.create_setup_token(60)
+    other.execute("ROLLBACK")
+    thread = threading.Thread(target=ready.store.create_setup_token, args=(60,), daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive()
+
+
+def test_audit_log_rotates(tmp_path, monkeypatch):
+    from gate import audit as module
+    monkeypatch.setattr(module, "MAX_BYTES", 200)
+    log = module.Audit(tmp_path / "audit.jsonl")
+    for n in range(60):
+        log.event("x", n=n)
+    files = sorted(p.name for p in tmp_path.iterdir())
+    assert files == ["audit.jsonl"] + [f"audit.jsonl.{n}" for n in range(1, 6)]
+    assert '"n": 59' in (tmp_path / "audit.jsonl").read_text()
