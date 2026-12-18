@@ -42,7 +42,7 @@ must not be reachable from the internet.
 5. `GATE_LAN_IP=<gate LAN address> GATE_DATA_DIR=<persistent dir> AUTHELIA_ADDR=<authelia host:port>
    GATE_ALLOWED_CLIENTS="<LAN> <WireGuard> <overlay>" docker compose -p lablink-gate up -d --build`
    The data dir must be writable by uid 10001 (`chown 10001 <dir>`; mode 0700).
-6. Passkeys. Plan 2: in Authelia (settings → WebAuthn), on the Android phone;
+6. Passkeys. Plan 2: in Authelia (settings → WebAuthn), on the phone;
    make it the default 2FA method. Plan 3: `docker logs lablink-gate-gate-1`
    shows a one-time setup token; open `https://<host>:8443/setup` on the LAN on
    the phone, register, then run `/prf-test`. **Backup: a hardware security
@@ -80,3 +80,34 @@ approves must come in over the home VPN.
 - **Allowed clients:** `GATE_ALLOWED_CLIENTS` (Caddy) must include the VPN range.
 - **Certificates:** `GATE_SOURCE_ADDRESSES` must include the address the servers
   see for the device on the VPN.
+
+### iPhone
+
+The approval page is an ordinary web page with a passkey, so an iPhone needs no
+app and no different setup: open `/setup` in Safari and save the passkey with
+Face ID or Touch ID. **Not tested on an iPhone yet.** Run `/prf-test` there
+before relying on the passkey for the vault. If the gate's name does not
+resolve, try with iCloud Private Relay off for that network. A passkey in iCloud
+Keychain is synced, so it is not an independent backup either.
+
+### Tailscale for the phone
+
+Any VPN that reaches the gate's LAN address works for the phone (WireGuard,
+NetBird or Tailscale). **Not tested with Tailscale yet.** The Cardputer keeps
+its own WireGuard tunnel: there is no Tailscale client in LabLink.
+
+1. On a box at home that stays up, run a Tailscale subnet router. Advertise only
+   what the phone needs, not the whole LAN: the gate, the DNS resolver and, if
+   its name resolves to a LAN address, the SSO portal, each as a `/32`.
+   `tailscale up --advertise-routes=<gate>/32,<resolver>/32`
+   (IP forwarding must be on), then approve the routes in the admin console.
+2. DNS in the admin console: add the home resolver as a custom nameserver,
+   restricted to the gate's hostname, so nothing else changes on the phone.
+3. Limit it in the tailnet policy: the phone may reach only the gate on 8443,
+   the resolver on 53 and, if needed, the portal on 443.
+4. `GATE_ALLOWED_CLIENTS`: a subnet router hides the phone behind its own LAN
+   address by default, so the LAN range already covers it. The gate then logs
+   the router's address, not the phone's. With `--snat-subnet-routes=false`, add
+   `100.64.0.0/10` and a return route.
+
+Do not use Tailscale Funnel for the gate: it would put it on the internet.
