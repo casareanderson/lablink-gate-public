@@ -80,6 +80,8 @@ Commands (inside the container: `docker exec -it lablink-gate-gate-1 gate …`):
 | `gate krl` | rebuild the KRL |
 | `gate passkey-remove <id-prefix>` | remove a passkey |
 
+Optional and experimental: keep the CA keys on a hardware key such as a YubiKey 5, on the [`optional-hsm-ca` branch](https://github.com/casareanderson/lablink-gate-public/blob/optional-hsm-ca/docs/HSM.md).
+
 ## Servers
 Example server changes (`Match User` blocks, principals files, a KRL timer), to
 review and adapt: [server/APPLY.md](server/APPLY.md).
