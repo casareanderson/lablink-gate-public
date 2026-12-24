@@ -75,10 +75,15 @@ Commands (inside the container: `docker exec -it lablink-gate-gate-1 gate …`):
 | Command | Does |
 |---|---|
 | `gate setup-token` | one-time token (30 min) to register a passkey at `/setup` |
+| `gate ca-test` | check that both CA keys can sign |
 | `gate list` | passkeys (with PRF support), revoked devices, recent requests |
 | `gate revoke <device-id> [--reason …]` | stop a device and revoke its certificates |
 | `gate krl` | rebuild the KRL |
 | `gate passkey-remove <id-prefix>` | remove a passkey |
+
+## Optional: hardware CA key
+The CA keys can live on a YubiKey 5 or another HSM instead of in files.
+Experimental, off by default: [docs/HSM.md](docs/HSM.md).
 
 ## Servers
 Example server changes (`Match User` blocks, principals files, a KRL timer), to
@@ -87,7 +92,7 @@ review and adapt: [server/APPLY.md](server/APPLY.md).
 ## Tests
 ```sh
 python -m pip install -r requirements.lock pytest
-python -m pytest -q          # 81 tests (+5 skipped e2e), software passkey, fake OIDC provider
+python -m pytest -q          # software passkey, fake OIDC provider (sshd and SoftHSM tests skip if not set up)
 sudo GATE_E2E=1 python -m pytest -q tests/test_sshd_e2e.py   # 5 tests against a real sshd on 127.0.0.1
 ```
 The unit tests use a software passkey (`tests/softauthn.py`) so the real

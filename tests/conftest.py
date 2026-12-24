@@ -32,13 +32,13 @@ class Gate:
     """Test harness: the app, its parts, and helpers that act like the device and the phone."""
 
     def __init__(self, tmp_path: Path, source_addresses=None,
-                 wake_command="/usr/local/bin/lablink-wake --manual"):
+                 wake_command="/usr/local/bin/lablink-wake --manual", **config):
         self.clock = Clock()
         tmp_path.mkdir(parents=True, exist_ok=True)
         self.config = Config(rp_id=RP_ID, origin=ORIGIN, data_dir=tmp_path,
                              source_addresses=source_addresses or ["192.0.2.0/24", "198.51.100.0/24"],
                              wake_command=wake_command,
-                             trusted_proxies=["127.0.0.1"])
+                             trusted_proxies=["127.0.0.1"], **config)
         self.store = Store(self.config.db_path, clock=self.clock)
         self.audit = Audit(self.config.audit_path)
         self.ca = CA(self.config)

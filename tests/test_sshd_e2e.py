@@ -29,9 +29,10 @@ def free_port():
 
 @pytest.fixture
 def sshd_gate(tmp_path):
-    def start(source_addresses):
-        gate = Gate(tmp_path / f"data-{len(started)}", source_addresses=source_addresses,
-                    wake_command="/bin/echo WOKE")
+    def start(source_addresses, prepare=None):
+        data = tmp_path / f"data-{len(started)}"
+        gate = Gate(data, source_addresses=source_addresses, wake_command="/bin/echo WOKE",
+                    **(prepare(data) if prepare else {}))
         gate.register()
         srv = tmp_path / f"sshd-{len(started)}"
         srv.mkdir()

@@ -1,0 +1,26 @@
+# Optional: keep the CA keys on a USB hardware key. Read docs/HSM.md first.
+#   docker compose -p lablink-gate -f compose.yaml build gate
+#   docker compose -p lablink-gate -f compose.yaml -f hsm/compose.hsm.yml up -d --build
+services:
+  gate:
+    build: { context: .., dockerfile: deploy/hsm/Dockerfile }
+    image: lablink-gate-hsm:local
+    environment:
+      GATE_CA_PKCS11_MODULE: /usr/local/lib/ca-pkcs11.so
+      GATE_CA_PKCS11_PIN_FILE: /run/secrets/ca_pin
+    volumes:
+      - pcscd:/run/pcscd:ro
+    depends_on: [pcscd]
+  pcscd:
+    build: { context: .., dockerfile: deploy/hsm/pcscd.Dockerfile }
+    image: lablink-gate-pcscd:local
+    volumes:
+      - pcscd:/run/pcscd
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules: ["c 189:* rmw"]   # USB devices only
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    restart: unless-stopped
+volumes:
+  pcscd:

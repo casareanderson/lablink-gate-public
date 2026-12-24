@@ -39,6 +39,9 @@ class Config:
     oidc_users: list[str] = field(default_factory=list)
     oidc_required_amr: list[str] = field(default_factory=lambda: ["hwk", "swk"])  # Authelia: WebAuthn
     oidc_max_auth_age: int = 60
+    # Optional: CA keys on a PKCS#11 token (docs/HSM.md) instead of files
+    ca_pkcs11_module: str = ""
+    ca_pkcs11_pin_file: Path | None = None
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir)
@@ -50,6 +53,10 @@ class Config:
             ipaddress.ip_network(net, strict=False)  # raises on a typo
         if self.oidc_issuer and (not self.oidc_client_id or not self.oidc_users):
             raise ValueError("GATE_OIDC_CLIENT_ID and GATE_OIDC_USERS are required with GATE_OIDC_ISSUER")
+        if bool(self.ca_pkcs11_module) != bool(self.ca_pkcs11_pin_file):
+            raise ValueError("set both GATE_CA_PKCS11_MODULE and GATE_CA_PKCS11_PIN_FILE, or neither")
+        if self.ca_pkcs11_module and not self.ca_pkcs11_module.startswith("/"):
+            raise ValueError("GATE_CA_PKCS11_MODULE must be an absolute path")
         if not self.wake_command.startswith("/"):
             raise ValueError("GATE_WAKE_COMMAND must be an absolute path")
 
@@ -89,4 +96,7 @@ class Config:
             if env.get("GATE_OIDC_CLIENT_SECRET_FILE") else None,
             oidc_users=_list(env.get("GATE_OIDC_USERS", "")),
             oidc_required_amr=_list(env.get("GATE_OIDC_REQUIRED_AMR", "hwk,swk")),
+            ca_pkcs11_module=env.get("GATE_CA_PKCS11_MODULE", ""),
+            ca_pkcs11_pin_file=Path(env["GATE_CA_PKCS11_PIN_FILE"])
+            if env.get("GATE_CA_PKCS11_PIN_FILE") else None,
         )

@@ -18,7 +18,7 @@ from webauthn.helpers.structs import (AuthenticatorSelectionCriteria,
 
 from .audit import Audit
 from .oidc import OIDC, OIDCError
-from .ca import CA, canonical_ed25519
+from .ca import CA, SigningError, canonical_ed25519
 from .config import ALLOWED_HOURS, PROFILES, Config
 from .store import Store, hash_secret
 from .words import fingerprint_words, normalise_words
@@ -289,7 +289,14 @@ def create_app(config: Config, store: Store | None = None, audit: Audit | None =
         issued = []
         for profile in profiles:
             serial, key_id = store.next_serial(request_id, row["device_id"], profile, valid_before)
-            cert = ca.sign(profile, row["public_key"], key_id, serial, hours)
+            try:
+                cert = ca.sign(profile, row["public_key"], key_id, serial, hours)
+            except SigningError as exc:
+                audit.event("sign_failed", f"LabLink Gate could not sign ({profile}); "
+                            "check the CA key", request_id=request_id,
+                            device_id=row["device_id"], error=str(exc))
+                raise GateError(503, "the gate could not sign; check its CA key, then "
+                                "ask again from the device") from exc
             store.store_cert(serial, cert)
             issued.append({"profile": profile, "serial": serial, "key_id": key_id})
         audit.event("issued", f"LabLink certificate issued: {' + '.join(profiles)}, {hours} h, "

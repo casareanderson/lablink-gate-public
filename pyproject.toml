@@ -22,4 +22,4 @@ gate = "gate.cli:main"
 packages = ["gate"]
 
 [tool.setuptools.package-data]
-gate = ["templates/*.html", "static/*"]
+gate = ["templates/*.html", "static/*", "askpass.sh"]

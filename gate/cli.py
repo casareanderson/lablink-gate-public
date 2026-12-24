@@ -1,4 +1,4 @@
-"""Command line: init, serve, setup-token, revoke, list, krl, passkeys."""
+"""Command line: init, serve, ca-test, setup-token, revoke, list, krl, passkeys."""
 from __future__ import annotations
 
 import argparse
@@ -8,7 +8,7 @@ import sys
 from datetime import datetime, timezone
 
 from .audit import Audit
-from .ca import CA
+from .ca import CA, SigningError
 from .config import Config
 from .store import Store
 
@@ -36,6 +36,24 @@ def cmd_init(args) -> int:
     if created:
         audit.event("ca_created", profiles=created)
         print("Created:", ", ".join(created), "- back up", config.ca_dir, "offline now.")
+    return 0
+
+
+def cmd_ca_test(args) -> int:
+    """Sign a throwaway key once per CA. Run by hand: a wrong PIN uses up a try on the token."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    _, _, _, ca = _context()
+    ca.init()
+    public = Ed25519PrivateKey.generate().public_key().public_bytes(
+        Encoding.OpenSSH, PublicFormat.OpenSSH).decode()
+    for profile in ("terminal", "wake"):
+        try:
+            ca.sign(profile, public, "lablink:ca-test", 0, 1)
+        except SigningError as exc:
+            print(exc, file=sys.stderr)   # stop here: do not spend a second PIN try
+            return 1
+        print(f"{profile} CA: signing works")
     return 0
 
 
@@ -124,6 +142,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="gate", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="create the CA keys and an empty KRL").set_defaults(fn=cmd_init)
+    sub.add_parser("ca-test", help="check that both CA keys can sign").set_defaults(fn=cmd_ca_test)
     p = sub.add_parser("serve", help="run the web service")
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8080)

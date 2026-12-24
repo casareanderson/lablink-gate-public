@@ -1,4 +1,8 @@
-"""SSH certificate authority: one Ed25519 CA per profile, signing via ssh-keygen."""
+"""SSH certificate authority: one CA per profile, signing via ssh-keygen.
+
+By default the CA keys are Ed25519 files. With GATE_CA_PKCS11_MODULE set they stay
+on a PKCS#11 token (an HSM or a YubiKey) and only their public keys are on disk.
+"""
 from __future__ import annotations
 
 import os
@@ -34,6 +38,14 @@ def _run(args: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(args, check=True, capture_output=True, text=True, **kw)
 
 
+class SigningError(RuntimeError):
+    """The CA could not sign (for example, the hardware key is unplugged)."""
+
+
+HSM_KEY_TYPES = ("ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384")
+ASKPASS = Path(__file__).with_name("askpass.sh")
+
+
 class CA:
     def __init__(self, config: Config):
         self.config = config
@@ -50,6 +62,9 @@ class CA:
         """Create any missing CA key. Returns the profiles created."""
         self.dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.dir, 0o700)
+        if self.config.ca_pkcs11_module:
+            self._check_hsm_files()
+            return []
         created = []
         for profile in PROFILES:
             key = self.key_path(profile)
@@ -61,6 +76,30 @@ class CA:
         for profile in PROFILES:
             os.chmod(self.key_path(profile), 0o600)
         return created
+
+    def _check_hsm_files(self) -> None:
+        """HSM mode never creates keys and never touches the token here: a restart
+        loop with a wrong PIN would otherwise use up the token's PIN tries."""
+        for profile in PROFILES:
+            key, pub = self.key_path(profile), self.key_path(profile).with_suffix(".pub")
+            if key.exists():
+                raise ValueError(f"{key} is a private key file; move it off this machine "
+                                 "before using a hardware CA (docs/HSM.md)")
+            if not pub.exists():
+                raise ValueError(f"{pub} is missing; export it from the hardware key (docs/HSM.md)")
+            if pub.read_text().split(" ", 1)[0] not in HSM_KEY_TYPES:
+                raise ValueError(f"{pub} must be one of: {', '.join(HSM_KEY_TYPES)}")
+
+    def _sign_command(self, profile: str) -> tuple[list[str], dict]:
+        key = str(self.key_path(profile))
+        if not self.config.ca_pkcs11_module:
+            return ["ssh-keygen", "-q", "-s", key], {}
+        # ssh-keygen asks askpass.sh for the PIN, so it is never an argument or a
+        # value in the environment. No terminal input, and a stuck token times out.
+        env = {**os.environ, "SSH_ASKPASS": str(ASKPASS), "SSH_ASKPASS_REQUIRE": "force",
+               "GATE_CA_PIN_FILE": str(self.config.ca_pkcs11_pin_file)}
+        return (["ssh-keygen", "-q", "-s", key + ".pub", "-D", self.config.ca_pkcs11_module],
+                {"env": env, "stdin": subprocess.DEVNULL, "timeout": 20})
 
     def options(self, profile: str) -> list[str]:
         opts = ["-O", "clear"]
@@ -80,10 +119,15 @@ class CA:
         with tempfile.TemporaryDirectory(prefix="gate-sign-") as tmp:
             path = Path(tmp) / "device.pub"
             path.write_text(pub + " lablink-device\n")
-            _run(["ssh-keygen", "-q", "-s", str(self.key_path(profile)), "-I", key_id,
-                  "-n", PRINCIPALS[profile], "-V", f"-5m:+{hours}h", "-z", str(serial),
-                  *self.options(profile), str(path)])
-            return (Path(tmp) / "device-cert.pub").read_text().strip()
+            command, extra = self._sign_command(profile)
+            try:
+                _run([*command, "-I", key_id,
+                      "-n", PRINCIPALS[profile], "-V", f"-5m:+{hours}h", "-z", str(serial),
+                      *self.options(profile), str(path)], **extra)
+                return (Path(tmp) / "device-cert.pub").read_text().strip()
+            except (subprocess.SubprocessError, OSError) as exc:
+                detail = (getattr(exc, "stderr", None) or str(exc)).strip()[-300:]
+                raise SigningError(f"the {profile} CA could not sign: {detail}") from exc
 
     def build_krl(self, revoked_certs) -> None:
         """Rewrite the KRL from scratch: every certificate of every revoked device."""
