@@ -496,3 +496,33 @@ def test_audit_log_rotates(tmp_path, monkeypatch):
     files = sorted(p.name for p in tmp_path.iterdir())
     assert files == ["audit.jsonl"] + [f"audit.jsonl.{n}" for n in range(1, 6)]
     assert '"n": 59' in (tmp_path / "audit.jsonl").read_text()
+
+
+def test_wal_checkpoint_truncates(tmp_path):
+    from gate.store import Store
+    store = Store(tmp_path / "gate.db")
+    for _ in range(200):
+        store.create_setup_token(600)
+    wal = tmp_path / "gate.db-wal"
+    assert wal.exists() and wal.stat().st_size > 0
+    store.checkpoint_wal()
+    assert wal.stat().st_size == 0
+
+
+def test_wal_checkpoint_loop_checkpoints_then_stops(tmp_path):
+    from gate import store as module
+    store = module.Store(tmp_path / "gate.db")
+    calls = []
+    store.checkpoint_wal = lambda: calls.append(1)
+
+    class Stop:
+        def __init__(self):
+            self.n = 0
+
+        def wait(self, interval):
+            assert interval == module.WAL_CHECKPOINT_INTERVAL
+            self.n += 1
+            return self.n > 1
+
+    store._wal_checkpoint_loop(Stop())
+    assert calls == [1]

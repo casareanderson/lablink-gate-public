@@ -9,6 +9,8 @@ import threading
 import time
 from pathlib import Path
 
+WAL_CHECKPOINT_INTERVAL = 60.0     # seconds between WAL checkpoints
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS credentials (
     id TEXT PRIMARY KEY,            -- base64url credential ID
@@ -132,6 +134,23 @@ class Store:
 
     def now(self) -> float:
         return self.clock()
+
+    # -- WAL checkpointing -------------------------------------------------
+    def checkpoint_wal(self) -> tuple[int, int, int]:
+        """Checkpoint and truncate the WAL so it cannot grow without limit."""
+        with self._lock:
+            return self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+
+    def start_wal_checkpointing(self) -> threading.Event:
+        """Run the WAL checkpoint every WAL_CHECKPOINT_INTERVAL seconds in the background."""
+        stop = threading.Event()
+        threading.Thread(target=self._wal_checkpoint_loop, args=(stop,),
+                         daemon=True, name="wal-checkpoint").start()
+        return stop
+
+    def _wal_checkpoint_loop(self, stop: threading.Event) -> None:
+        while not stop.wait(WAL_CHECKPOINT_INTERVAL):
+            self.checkpoint_wal()
 
     # -- setup tokens ------------------------------------------------------
     def create_setup_token(self, ttl: int) -> str:

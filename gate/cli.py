@@ -61,6 +61,7 @@ def cmd_serve(args) -> int:
         print(f"No passkey registered. One-time setup token: {token}  ({config.origin}/setup)",
               flush=True)
     app = create_app(config, store, audit, ca)
+    store.start_wal_checkpointing()
     # waitress drops X-Forwarded-For by default (clear_untrusted_proxy_headers), which made
     # every request look like it came from the proxy. Keep it: the app trusts it only when
     # the connection comes from GATE_TRUSTED_PROXIES (app.client_ip), and Caddy replaces any
